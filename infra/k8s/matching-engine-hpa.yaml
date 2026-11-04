@@ -1,0 +1,94 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payrecon-matching-engine
+  namespace: payrecon
+  labels:
+    app.kubernetes.io/name: matching-engine
+    app.kubernetes.io/part-of: payrecon
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: matching-engine
+  template:
+    metadata:
+      labels:
+        app: matching-engine
+    spec:
+      # Spread pods evenly across AWS Availability Zones to tolerate AZ outages
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: matching-engine
+      containers:
+        - name: matching-engine
+          image: 123456789012.dkr.ecr.us-east-1.amazonaws.com/payrecon-matching-engine:1.0.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8083
+          env:
+            - name: SPRING_PROFILES_ACTIVE
+              value: "aws-prod"
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: "b-1.payrecon-msk.us-east-1.amazonaws.com:9094,b-2.payrecon-msk.us-east-1.amazonaws.com:9094"
+          resources:
+            requests:
+              cpu: "1000m"
+              memory: "2Gi"
+            limits:
+              cpu: "3000m"
+              memory: "4Gi"
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: 8083
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8083
+            initialDelaySeconds: 30
+            periodSeconds: 15
+---
+# Horizontal Pod Autoscaler driven by Prometheus Kafka Consumer Lag
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: matching-engine-hpa
+  namespace: payrecon
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: payrecon-matching-engine
+  minReplicas: 3
+  maxReplicas: 25
+  metrics:
+    - type: External
+      external:
+        metric:
+          name: kafka_consumergroup_lag
+          selector:
+            matchLabels:
+              topic: "payments.ingested"
+              consumergroup: "matching-engine-group"
+        target:
+          type: Value
+          averageValue: "500m"
+---
+# Pod Disruption Budget to guarantee HA during node upgrades
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: matching-engine-pdb
+  namespace: payrecon
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: matching-engine
