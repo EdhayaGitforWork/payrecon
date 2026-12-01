@@ -1,0 +1,33 @@
+# ==============================================================================
+# AWS Production Profile: Spring Boot 3.3 SSL Bundle for Mutual TLS (mTLS)
+# PEM certificates are mounted read-only at /etc/certs by AWS Secrets Store CSI
+# and hot-reloaded automatically without pod restarts.
+# ==============================================================================
+
+spring:
+  ssl:
+    bundle:
+      pem:
+        msk-mtls:
+          reload-on-update: true
+          keystore:
+            certificate: file:/etc/certs/client.crt
+            private-key: file:/etc/certs/client.key
+          truststore:
+            certificate: file:/etc/certs/ca-chain.crt
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS}
+    security:
+      protocol: SSL
+    ssl:
+      bundle: msk-mtls
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+        ssl.endpoint.identification.algorithm: https
+    consumer:
+      properties:
+        isolation.level: read_committed
+        ssl.endpoint.identification.algorithm: https

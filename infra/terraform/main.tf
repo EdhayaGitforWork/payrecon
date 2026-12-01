@@ -40,6 +40,18 @@ variable "environment" {
   default = "production"
 }
 
+variable "acm_server_cert_arn" {
+  description = "ACM public/private server certificate ARN for PayRecon ALB HTTPS listener"
+  type        = string
+  default     = "arn:aws:acm:us-east-1:123456789012:certificate/replace-with-acm-cert-id"
+}
+
+variable "acm_private_ca_arn" {
+  description = "AWS Private CA ARN used to issue and verify mTLS client certificates for MSK and partners"
+  type        = string
+  default     = "arn:aws:acm-pca:us-east-1:123456789012:certificate-authority/replace-with-pca-id"
+}
+
 # ------------------------------------------------------------------------------
 # 1. AWS VPC (Multi-AZ with Strict Network Segmentation)
 # ------------------------------------------------------------------------------
@@ -113,6 +125,13 @@ resource "aws_msk_cluster" "payrecon_kafka" {
     encryption_in_transit {
       client_broker = "TLS"
       in_cluster    = true
+    }
+  }
+
+  # Broker-level mTLS authentication backed by AWS Private CA
+  client_authentication {
+    tls {
+      certificate_authority_arns = [var.acm_private_ca_arn]
     }
   }
 }
@@ -207,7 +226,83 @@ resource "aws_cloudfront_origin_access_control" "oac" {
   signing_protocol                  = "sigv4"
 }
 
+# ------------------------------------------------------------------------------
+# 7. North-South Mutual TLS (mTLS) at Edge: AWS ALB + TrustStore (ACM Private CA)
+# ------------------------------------------------------------------------------
+resource "aws_s3_bucket" "mtls_truststore_bucket" {
+  bucket = "c1-payrecon-mtls-truststore-${var.environment}"
+}
+
+resource "aws_s3_bucket_versioning" "mtls_truststore_versioning" {
+  bucket = aws_s3_bucket.mtls_truststore_bucket.id
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+resource "aws_lb_trust_store" "partner_ca_bundle" {
+  name                             = "payrecon-partner-ca-${var.environment}"
+  ca_certificates_bundle_s3_bucket = aws_s3_bucket.mtls_truststore_bucket.id
+  ca_certificates_bundle_s3_key    = "certs/payment-partners-ca-bundle.pem"
+}
+
+resource "aws_lb" "payrecon_ingress_alb" {
+  name               = "payrecon-alb-${var.environment}"
+  internal           = false
+  load_balancer_type = "application"
+  security_groups    = [aws_security_group.alb_sg.id]
+  subnets            = module.vpc.public_subnets
+  drop_invalid_header_fields = true
+}
+
+resource "aws_lb_target_group" "ingestion_tg" {
+  name        = "payrecon-ingestion-tg-${var.environment}"
+  port        = 8081
+  protocol    = "HTTP"
+  target_type = "ip"
+  vpc_id      = module.vpc.vpc_id
+
+  health_check {
+    path                = "/actuator/health/readiness"
+    healthy_threshold   = 2
+    unhealthy_threshold = 3
+    interval            = 15
+  }
+}
+
+resource "aws_lb_listener" "https_mtls" {
+  load_balancer_arn = aws_lb.payrecon_ingress_alb.arn
+  port              = 443
+  protocol          = "HTTPS"
+  ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
+  certificate_arn   = var.acm_server_cert_arn
+
+  mutual_authentication {
+    mode                             = "verify"
+    trust_store_arn                  = aws_lb_trust_store.partner_ca_bundle.arn
+    ignore_client_certificate_expiry = false
+  }
+
+  default_action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.ingestion_tg.arn
+  }
+}
+
 # Security Groups
+resource "aws_security_group" "alb_sg" {
+  name   = "payrecon-alb-sg"
+  vpc_id = module.vpc.vpc_id
+
+  ingress {
+    description = "HTTPS mTLS traffic from payment partners"
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+
 resource "aws_security_group" "msk_sg" {
   name   = "payrecon-msk-sg"
   vpc_id = module.vpc.vpc_id

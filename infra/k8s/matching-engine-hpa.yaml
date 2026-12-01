@@ -16,6 +16,7 @@ spec:
       labels:
         app: matching-engine
     spec:
+      serviceAccountName: matching-engine-sa # Binds IRSA IAM Role & Istio SPIFFE mTLS identity
       # Spread pods evenly across AWS Availability Zones to tolerate AZ outages
       topologySpreadConstraints:
         - maxSkew: 1
@@ -35,6 +36,10 @@ spec:
               value: "aws-prod"
             - name: KAFKA_BOOTSTRAP_SERVERS
               value: "b-1.payrecon-msk.us-east-1.amazonaws.com:9094,b-2.payrecon-msk.us-east-1.amazonaws.com:9094"
+          volumeMounts:
+            - name: mtls-certs
+              mountPath: /etc/certs
+              readOnly: true
           resources:
             requests:
               cpu: "1000m"
@@ -54,6 +59,13 @@ spec:
               port: 8083
             initialDelaySeconds: 30
             periodSeconds: 15
+      volumes:
+        - name: mtls-certs
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: payrecon-mtls-certs
 ---
 # Horizontal Pod Autoscaler driven by Prometheus Kafka Consumer Lag
 apiVersion: autoscaling/v2

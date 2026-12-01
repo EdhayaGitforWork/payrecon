@@ -1,0 +1,65 @@
+# ==============================================================================
+# East-West mTLS & Zero-Trust Service Mesh Policies (Istio on AWS EKS)
+# Enforces STRICT mutual TLS between all PayRecon pods with auto-rotated
+# SPIFFE X.509 certificates, plus least-privilege service-to-service RBAC.
+# ==============================================================================
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: payrecon
+  labels:
+    istio-injection: enabled # Injects Envoy sidecar automatically into all pods
+---
+# 1. Namespace-wide STRICT mTLS: Rejects all plaintext pod-to-pod traffic
+apiVersion: security.istio.io/v1beta1
+kind: PeerAuthentication
+metadata:
+  name: payrecon-strict-mtls
+  namespace: payrecon
+spec:
+  mtls:
+    mode: STRICT
+---
+# 2. Zero-Trust AuthorizationPolicy: Only Case Management & Matching Engine may call Ledger
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: ledger-service-authz
+  namespace: payrecon
+spec:
+  selector:
+    matchLabels:
+      app: ledger-service
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - "cluster.local/ns/payrecon/sa/matching-engine-sa"
+              - "cluster.local/ns/payrecon/sa/case-management-sa"
+      to:
+        - operation:
+            methods: ["GET", "POST"]
+            paths: ["/api/v1/ledger/*"]
+---
+# 3. AWS Secrets Store CSI Driver: Mounts rotated mTLS certs from AWS Secrets Manager
+#    into pods at /etc/certs for outbound Kafka (MSK) & external partner mTLS
+apiVersion: secrets-store.csi.x-k8s.io/v1
+kind: SecretProviderClass
+metadata:
+  name: payrecon-mtls-certs
+  namespace: payrecon
+spec:
+  provider: aws
+  parameters:
+    objects: |
+      - objectName: "payrecon/prod/msk-client-cert"
+        objectType: "secretsmanager"
+        objectAlias: "client.crt"
+      - objectName: "payrecon/prod/msk-client-key"
+        objectType: "secretsmanager"
+        objectAlias: "client.key"
+      - objectName: "payrecon/prod/private-ca-chain"
+        objectType: "secretsmanager"
+        objectAlias: "ca-chain.crt"
