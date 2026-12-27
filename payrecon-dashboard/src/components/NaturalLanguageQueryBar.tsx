@@ -1,14 +1,23 @@
 import React, { useState } from 'react';
-import { Search, Sparkles, CornerDownLeft } from 'lucide-react';
+import { useDispatch, useSelector } from 'react-redux';
+import { AppDispatch, RootState } from '../store';
+import { loadCases, searchCasesNlq } from '../store/caseSlice';
+import { Search, Sparkles, X } from 'lucide-react';
 
 export const NaturalLanguageQueryBar: React.FC = () => {
+  const dispatch = useDispatch<AppDispatch>();
+  const { lastNlqSummary, loading } = useSelector((state: RootState) => state.cases);
   const [query, setQuery] = useState('');
-  const [lastExecuted, setLastExecuted] = useState<string | null>(null);
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
     if (!query.trim()) return;
-    setLastExecuted(query);
+    dispatch(searchCasesNlq(query.trim()));
+  };
+
+  const handleReset = () => {
+    setQuery('');
+    dispatch(loadCases());
   };
 
   return (
@@ -19,7 +28,7 @@ export const NaturalLanguageQueryBar: React.FC = () => {
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Ask PayRecon Copilot (e.g. 'Show flagged breaks for Merchant Acme over $5k from last week')..."
+          placeholder="Ask PayRecon Copilot (e.g. 'Show flagged breaks for MERCHANT_ACME_CORP')..."
           style={{
             flex: 1,
             border: 'none',
@@ -28,8 +37,27 @@ export const NaturalLanguageQueryBar: React.FC = () => {
             color: '#1e293b'
           }}
         />
+        {query && (
+          <button
+            type="button"
+            onClick={handleReset}
+            style={{
+              background: '#f1f5f9',
+              color: '#475569',
+              border: 'none',
+              borderRadius: '6px',
+              padding: '8px 10px',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+            }}
+          >
+            <X size={14} />
+          </button>
+        )}
         <button
           type="submit"
+          disabled={loading}
           style={{
             background: '#7c3aed',
             color: '#ffffff',
@@ -44,13 +72,13 @@ export const NaturalLanguageQueryBar: React.FC = () => {
             fontWeight: 600
           }}
         >
-          <Search size={14} /> Run Query
+          <Search size={14} /> {loading ? 'Searching...' : 'Run Query'}
         </button>
       </form>
 
-      {lastExecuted && (
+      {lastNlqSummary && (
         <div style={{ marginTop: '10px', fontSize: '12px', color: '#6d28d9', background: '#f5f3ff', padding: '6px 12px', borderRadius: '6px' }}>
-          <strong>Executed Parameterized Query:</strong> <code>FIND_BY_MERCHANT(merchant="ACME", min_variance=5000.00)</code> (Guarded from raw SQL injection)
+          <strong>POST /api/v1/cases/query:</strong> {lastNlqSummary}
         </div>
       )}
     </div>

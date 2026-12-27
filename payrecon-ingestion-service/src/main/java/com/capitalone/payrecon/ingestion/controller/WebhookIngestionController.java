@@ -67,12 +67,23 @@ public class WebhookIngestionController {
             ));
         }
 
-        // 3. Normalize into PaymentIngestedEvent
+        // 3. Normalize into PaymentIngestedEvent (preserving rail/settlement/risk metadata)
         String merchantId = (String) payload.getOrDefault("merchantId", "UNKNOWN_MERCHANT");
         String txnRef = (String) payload.getOrDefault("transactionReference", UUID.randomUUID().toString());
         BigDecimal amount = new BigDecimal(String.valueOf(payload.getOrDefault("amount", "0.00")));
         String currency = (String) payload.getOrDefault("currency", "USD");
         PaymentRail rail = PaymentRail.valueOf(railParam.toUpperCase());
+
+        java.util.Map<String, String> metadata = new java.util.HashMap<>();
+        metadata.put("rawEventSource", railParam);
+        for (String key : java.util.List.of(
+            "eventLeg", "authorizedAmount", "settledAmount", "clearingFee",
+            "settlementMissing", "geoIpMismatch", "merchantBaselineAmount"
+        )) {
+            if (payload.containsKey(key) && payload.get(key) != null) {
+                metadata.put(key, String.valueOf(payload.get(key)));
+            }
+        }
 
         PaymentIngestedEvent event = new PaymentIngestedEvent(
             UUID.randomUUID().toString(),
@@ -84,7 +95,7 @@ public class WebhookIngestionController {
             rail,
             (String) payload.get("providerTxnId"),
             Instant.now(),
-            Map.of("rawEventSource", railParam)
+            metadata
         );
 
         // 4. Publish to Kafka

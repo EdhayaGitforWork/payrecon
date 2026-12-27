@@ -1,62 +1,54 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { LiveTransactionEvent } from '../types/recon';
-import { Activity, Check, AlertOctagon, AlertTriangle } from 'lucide-react';
-
-const mockStream: LiveTransactionEvent[] = [
-  {
-    eventId: 'evt-101',
-    merchantId: 'MERCHANT_ACME_CORP',
-    transactionReference: 'TXN-998234-US',
-    amount: 1420.50,
-    currency: 'USD',
-    rail: 'VISA_BASE_II',
-    status: 'RECONCILED',
-    riskScore: 0.08,
-    timestamp: '17:54:12'
-  },
-  {
-    eventId: 'evt-102',
-    merchantId: 'MERCHANT_TECH_HUB',
-    transactionReference: 'TXN-110943-FED',
-    amount: 54300.00,
-    currency: 'USD',
-    rail: 'FEDNOW',
-    status: 'RECONCILED',
-    riskScore: 0.14,
-    timestamp: '17:54:18'
-  },
-  {
-    eventId: 'evt-103',
-    merchantId: 'MERCHANT_GLOBAL_RETAIL',
-    transactionReference: 'TXN-773129-ACH',
-    amount: 1250.00,
-    currency: 'USD',
-    rail: 'ACH_NACHA',
-    status: 'MISMATCHED',
-    riskScore: 0.35,
-    timestamp: '17:54:23'
-  },
-  {
-    eventId: 'evt-104',
-    merchantId: 'MERCHANT_SUSPECT_STORE',
-    transactionReference: 'TXN-001928-STP',
-    amount: 9800.00,
-    currency: 'USD',
-    rail: 'STRIPE',
-    status: 'FRAUD_FLAGGED',
-    riskScore: 0.92,
-    timestamp: '17:54:30'
-  }
-];
+import { fetchRecentFeed, subscribeReconciliationStream } from '../api/payreconApi';
+import { Activity } from 'lucide-react';
 
 export const LiveFeed: React.FC = () => {
+  const [events, setEvents] = useState<LiveTransactionEvent[]>([]);
+  const [connected, setConnected] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+
+    fetchRecentFeed()
+      .then((initial) => {
+        if (active) setEvents(initial);
+      })
+      .catch(() => {
+        if (active) setConnected(false);
+      });
+
+    const unsubscribe = subscribeReconciliationStream(
+      (incoming) => {
+        if (active) {
+          setEvents((prev) => [incoming, ...prev].slice(0, 100));
+        }
+      },
+      (isConnected) => {
+        if (active) setConnected(isConnected);
+      }
+    );
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
   return (
     <div style={{ background: '#ffffff', borderRadius: '12px', border: '1px solid #e2e8f0', padding: '20px' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '16px' }}>
         <Activity size={18} color="#0284c7" />
         <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 600, color: '#0f172a' }}>Live Multi-Rail Stream</h3>
-        <span style={{ fontSize: '11px', background: '#dcfce7', color: '#166534', padding: '2px 8px', borderRadius: '12px', fontWeight: 600 }}>
-          WebSocket Live
+        <span style={{
+          fontSize: '11px',
+          background: connected ? '#dcfce7' : '#fef3c7',
+          color: connected ? '#166534' : '#92400e',
+          padding: '2px 8px',
+          borderRadius: '12px',
+          fontWeight: 600
+        }}>
+          {connected ? 'SSE Stream Live' : 'Waiting for Matching Engine (port 8083)'}
         </span>
       </div>
 
@@ -74,41 +66,49 @@ export const LiveFeed: React.FC = () => {
             </tr>
           </thead>
           <tbody>
-            {mockStream.map((txn) => (
-              <tr key={txn.eventId} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                <td style={{ padding: '10px 12px', color: '#64748b' }}>{txn.timestamp}</td>
-                <td style={{ padding: '10px 12px', fontWeight: 600 }}>{txn.transactionReference}</td>
-                <td style={{ padding: '10px 12px', color: '#334155' }}>{txn.merchantId}</td>
-                <td style={{ padding: '10px 12px' }}>
-                  <span style={{ background: '#f8fafc', border: '1px solid #e2e8f0', padding: '2px 6px', borderRadius: '4px', fontSize: '11px' }}>
-                    {txn.rail}
-                  </span>
-                </td>
-                <td style={{ padding: '10px 12px', fontWeight: 700 }}>
-                  ${txn.amount.toLocaleString('en-US', { minimumFractionDigits: 2 })}
-                </td>
-                <td style={{ padding: '10px 12px' }}>
-                  <span style={{
-                    color: txn.riskScore > 0.8 ? '#dc2626' : txn.riskScore > 0.3 ? '#d97706' : '#16a34a',
-                    fontWeight: 700
-                  }}>
-                    {(txn.riskScore * 100).toFixed(0)}%
-                  </span>
-                </td>
-                <td style={{ padding: '10px 12px' }}>
-                  <span style={{
-                    padding: '3px 8px',
-                    borderRadius: '12px',
-                    fontSize: '11px',
-                    fontWeight: 600,
-                    background: txn.status === 'RECONCILED' ? '#dcfce7' : txn.status === 'MISMATCHED' ? '#fef3c7' : '#fee2e2',
-                    color: txn.status === 'RECONCILED' ? '#166534' : txn.status === 'MISMATCHED' ? '#92400e' : '#991b1b',
-                  }}>
-                    {txn.status}
-                  </span>
+            {events.length === 0 ? (
+              <tr>
+                <td colSpan={7} style={{ padding: '24px 12px', textAlign: 'center', color: '#94a3b8' }}>
+                  No live reconciliation events yet. POST a webhook to /api/v1/ingest/webhook/stripe to stream live updates.
                 </td>
               </tr>
-            ))}
+            ) : (
+              events.map((txn) => (
+                <tr key={`${txn.eventId}-${txn.timestamp}`} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                  <td style={{ padding: '10px 12px', color: '#64748b' }}>{txn.timestamp}</td>
+                  <td style={{ padding: '10px 12px', fontWeight: 600 }}>{txn.transactionReference}</td>
+                  <td style={{ padding: '10px 12px', color: '#334155' }}>{txn.merchantId}</td>
+                  <td style={{ padding: '10px 12px' }}>
+                    <span style={{ background: '#f8fafc', border: '1px solid #e2e8f0', padding: '2px 6px', borderRadius: '4px', fontSize: '11px' }}>
+                      {txn.rail}
+                    </span>
+                  </td>
+                  <td style={{ padding: '10px 12px', fontWeight: 700 }}>
+                    ${Number(txn.amount).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                  </td>
+                  <td style={{ padding: '10px 12px' }}>
+                    <span style={{
+                      color: txn.riskScore > 0.75 ? '#dc2626' : txn.riskScore > 0.3 ? '#d97706' : '#16a34a',
+                      fontWeight: 700
+                    }}>
+                      {(txn.riskScore * 100).toFixed(0)}%
+                    </span>
+                  </td>
+                  <td style={{ padding: '10px 12px' }}>
+                    <span style={{
+                      padding: '3px 8px',
+                      borderRadius: '12px',
+                      fontSize: '11px',
+                      fontWeight: 600,
+                      background: txn.status === 'RECONCILED' ? '#dcfce7' : txn.status === 'MISMATCHED' ? '#fef3c7' : '#fee2e2',
+                      color: txn.status === 'RECONCILED' ? '#166534' : txn.status === 'MISMATCHED' ? '#92400e' : '#991b1b',
+                    }}>
+                      {txn.status}
+                    </span>
+                  </td>
+                </tr>
+              ))
+            )}
           </tbody>
         </table>
       </div>

@@ -1,61 +1,61 @@
-import { createSlice, PayloadAction } from '@reduxjs/toolkit';
-import { ReconciliationCase, CaseRecommendation } from '../types/recon';
+import { createAsyncThunk, createSlice, PayloadAction } from '@reduxjs/toolkit';
+import { ReconciliationCase } from '../types/recon';
+import {
+  approveCaseApi,
+  fetchCases,
+  queryCasesNaturalLanguage,
+  resolveCaseApi,
+} from '../api/payreconApi';
 
 interface CaseState {
   cases: Record<string, ReconciliationCase>;
   selectedCaseId: string | null;
-  activeFilter: 'ALL' | 'FLAGGED' | 'UNDER_REVIEW' | 'RESOLVED';
+  activeFilter: 'ALL' | 'FLAGGED' | 'UNDER_REVIEW' | 'PENDING_SUPERVISOR_APPROVAL' | 'RESOLVED';
+  loading: boolean;
+  error: string | null;
+  connectedToBackend: boolean;
+  lastNlqSummary: string | null;
 }
 
-const initialCases: Record<string, ReconciliationCase> = {
-  'CASE-8492': {
-    caseId: 'CASE-8492',
-    merchantId: 'MERCHANT_ACME_CORP',
-    transactionReference: 'TXN-998234-US',
-    varianceAmount: 2.50,
-    status: 'AUTO_TRIAGED',
-    aiRecommendation: {
-      caseId: 'CASE-8492',
-      action: 'AUTO_RESOLVE_FEE_WAIVER',
-      suggestedAdjustmentAmount: 2.50,
-      confidenceScore: 0.94,
-      rationale: 'Discrepancy matches contract tier interchange fee adjustment for Visa cross-border billing.',
-      evidenceCitations: [
-        'Contract clause 4.2: Tier-1 interchange margin discount applied at settlement window',
-        'Ledger Entry #4010 credited pending fee waiver balance'
-      ],
-      requiresSupervisorApproval: false,
-    },
-    createdAt: new Date().toISOString(),
-  },
-  'CASE-9104': {
-    caseId: 'CASE-9104',
-    merchantId: 'MERCHANT_GLOBAL_RETAIL',
-    transactionReference: 'TXN-773129-ACH',
-    varianceAmount: 1250.00,
-    status: 'UNDER_REVIEW',
-    aiRecommendation: {
-      caseId: 'CASE-9104',
-      action: 'ESCALATE_TO_ANALYST',
-      suggestedAdjustmentAmount: 1250.00,
-      confidenceScore: 0.62,
-      rationale: 'Settlement record missing corresponding ACH clearing leg. Possible duplicate batch posting.',
-      evidenceCitations: [
-        'NACHA file batch #882 lacks confirmation code pacs.008',
-        'Variance exceeds automated threshold ($50.00)'
-      ],
-      requiresSupervisorApproval: true,
-    },
-    assignedAnalyst: 'analyst_sarah_c',
-    createdAt: new Date().toISOString(),
-  }
+const initialState: CaseState = {
+  cases: {},
+  selectedCaseId: null,
+  activeFilter: 'ALL',
+  loading: false,
+  error: null,
+  connectedToBackend: false,
+  lastNlqSummary: null,
 };
 
-const initialState: CaseState = {
-  cases: initialCases,
-  selectedCaseId: 'CASE-8492',
-  activeFilter: 'ALL',
-};
+export const loadCases = createAsyncThunk(
+  'cases/loadCases',
+  async (status?: string) => fetchCases(status)
+);
+
+export const searchCasesNlq = createAsyncThunk(
+  'cases/searchCasesNlq',
+  async (question: string) => queryCasesNaturalLanguage(question)
+);
+
+export const resolveCaseAsync = createAsyncThunk(
+  'cases/resolveCaseAsync',
+  async ({ caseId, approvedBy }: { caseId: string; approvedBy: string }) =>
+    resolveCaseApi(caseId, approvedBy)
+);
+
+export const supervisorApproveAsync = createAsyncThunk(
+  'cases/supervisorApproveAsync',
+  async ({ caseId, supervisorId }: { caseId: string; supervisorId: string }) =>
+    approveCaseApi(caseId, supervisorId)
+);
+
+function indexById(list: ReconciliationCase[]): Record<string, ReconciliationCase> {
+  const map: Record<string, ReconciliationCase> = {};
+  for (const item of list) {
+    map[item.caseId] = item;
+  }
+  return map;
+}
 
 export const caseSlice = createSlice({
   name: 'cases',
@@ -67,7 +67,7 @@ export const caseSlice = createSlice({
     setFilter: (state, action: PayloadAction<CaseState['activeFilter']>) => {
       state.activeFilter = action.payload;
     },
-    // Enforce valid state machine transitions
+    // Explicit state machine transitions enforced at store level
     assignAnalyst: (state, action: PayloadAction<{ caseId: string; analystId: string }>) => {
       const c = state.cases[action.payload.caseId];
       if (c && (c.status === 'FLAGGED' || c.status === 'AUTO_TRIAGED')) {
@@ -78,13 +78,10 @@ export const caseSlice = createSlice({
     resolveCase: (state, action: PayloadAction<{ caseId: string; approvedBy: string }>) => {
       const c = state.cases[action.payload.caseId];
       if (!c) return;
-
-      // SOX 404 Four-Eyes check: If > $50, cannot resolve without supervisor
       if (c.varianceAmount > 50 && c.status !== 'PENDING_SUPERVISOR_APPROVAL') {
         c.status = 'PENDING_SUPERVISOR_APPROVAL';
         return;
       }
-
       c.status = 'RESOLVED';
       c.resolvedAt = new Date().toISOString();
     },
@@ -94,7 +91,48 @@ export const caseSlice = createSlice({
         c.status = 'RESOLVED';
         c.resolvedAt = new Date().toISOString();
       }
-    }
+    },
+  },
+  extraReducers: (builder) => {
+    builder
+      .addCase(loadCases.pending, (state) => {
+        state.loading = true;
+        state.error = null;
+      })
+      .addCase(loadCases.fulfilled, (state, action) => {
+        state.loading = false;
+        state.connectedToBackend = true;
+        state.cases = indexById(action.payload);
+        if (!state.selectedCaseId && action.payload.length > 0) {
+          state.selectedCaseId = action.payload[0].caseId;
+        }
+      })
+      .addCase(loadCases.rejected, (state, action) => {
+        state.loading = false;
+        state.connectedToBackend = false;
+        state.error = action.error.message ?? 'Unable to reach Case Management API (port 8085)';
+      })
+      .addCase(searchCasesNlq.pending, (state) => {
+        state.loading = true;
+        state.error = null;
+      })
+      .addCase(searchCasesNlq.fulfilled, (state, action) => {
+        state.loading = false;
+        state.connectedToBackend = true;
+        state.cases = indexById(action.payload.results);
+        state.selectedCaseId = action.payload.results[0]?.caseId ?? null;
+        state.lastNlqSummary = `Returned ${action.payload.count} matching case(s) for "${action.payload.question}" via parameterized query template`;
+      })
+      .addCase(searchCasesNlq.rejected, (state, action) => {
+        state.loading = false;
+        state.error = action.error.message ?? 'Natural language query failed';
+      })
+      .addCase(resolveCaseAsync.fulfilled, (state, action) => {
+        state.cases[action.payload.caseId] = action.payload;
+      })
+      .addCase(supervisorApproveAsync.fulfilled, (state, action) => {
+        state.cases[action.payload.caseId] = action.payload;
+      });
   },
 });
 
