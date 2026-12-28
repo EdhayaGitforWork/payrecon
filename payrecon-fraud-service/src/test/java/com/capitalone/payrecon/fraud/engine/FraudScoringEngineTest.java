@@ -8,10 +8,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.DefaultResourceLoader;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.data.redis.core.ZSetOperations;
 
 import java.lang.reflect.Proxy;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
@@ -28,25 +29,25 @@ class FraudScoringEngineTest {
     void setUp() {
         simulatedVelocity = new AtomicLong(1L);
 
-        ValueOperations<String, String> stubValueOps = (ValueOperations<String, String>) Proxy.newProxyInstance(
-            ValueOperations.class.getClassLoader(),
-            new Class<?>[] { ValueOperations.class },
-            (proxy, method, args) -> {
-                if ("increment".equals(method.getName())) {
-                    return simulatedVelocity.get();
-                }
-                return null;
+        ZSetOperations<String, String> stubZSetOps = (ZSetOperations<String, String>) Proxy.newProxyInstance(
+            ZSetOperations.class.getClassLoader(),
+            new Class<?>[] { ZSetOperations.class },
+            (proxy, method, args) -> switch (method.getName()) {
+                case "add" -> Boolean.TRUE;
+                case "removeRangeByScore" -> 0L;
+                case "count" -> simulatedVelocity.get();
+                default -> null;
             }
         );
 
         StringRedisTemplate stubRedisTemplate = new StringRedisTemplate() {
             @Override
-            public ValueOperations<String, String> opsForValue() {
-                return stubValueOps;
+            public ZSetOperations<String, String> opsForZSet() {
+                return stubZSetOps;
             }
 
             @Override
-            public Boolean expire(String key, java.time.Duration timeout) {
+            public Boolean expire(String key, Duration timeout) {
                 return Boolean.TRUE;
             }
         };

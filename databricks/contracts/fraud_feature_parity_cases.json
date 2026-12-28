@@ -1,0 +1,57 @@
+{
+  "description": "Shared fraud feature contract. Python reference, Spark training features, and the Java online extractor must all produce these exact values.",
+  "featureOrder": ["velocity_5m", "amount_deviation_ratio", "geo_ip_mismatch", "high_risk_rail"],
+  "velocityWindowMs": 300000,
+  "cases": [
+    {
+      "name": "first_transaction_low_risk_fednow",
+      "merchantId": "MERCHANT_PARITY_01",
+      "rail": "FEDNOW",
+      "amount": "450.00",
+      "eventTsMs": 1767225600000,
+      "metadata": { "geoIpMismatch": "false" },
+      "priorEventTsMs": [],
+      "expected": { "velocity_5m": 1, "amount_deviation_ratio": "0.9000", "geo_ip_mismatch": 0.0, "high_risk_rail": 0.0 }
+    },
+    {
+      "name": "burst_on_stripe_with_geo_mismatch",
+      "merchantId": "MERCHANT_PARITY_02",
+      "rail": "STRIPE",
+      "amount": "6000.00",
+      "eventTsMs": 1767225900000,
+      "metadata": { "geoIpMismatch": "true" },
+      "priorEventTsMs": [1767225500000, 1767225660000, 1767225720000, 1767225840000, 1767225899000],
+      "expected": { "velocity_5m": 5, "amount_deviation_ratio": "12.0000", "geo_ip_mismatch": 1.0, "high_risk_rail": 1.0 }
+    },
+    {
+      "name": "window_boundary_is_exclusive_at_exactly_five_minutes",
+      "merchantId": "MERCHANT_PARITY_03",
+      "rail": "ADYEN",
+      "amount": "333.33",
+      "eventTsMs": 1767226200000,
+      "metadata": { "geoIpMismatch": "TRUE", "merchantBaselineAmount": "1000" },
+      "priorEventTsMs": [1767225900000, 1767225900001],
+      "expected": { "velocity_5m": 2, "amount_deviation_ratio": "0.3333", "geo_ip_mismatch": 1.0, "high_risk_rail": 1.0 }
+    },
+    {
+      "name": "non_positive_baseline_falls_back_to_default",
+      "merchantId": "MERCHANT_PARITY_04",
+      "rail": "ACH_NACHA",
+      "amount": "1234.56",
+      "eventTsMs": 1767226500000,
+      "metadata": { "merchantBaselineAmount": "0" },
+      "priorEventTsMs": [1767226400000],
+      "expected": { "velocity_5m": 2, "amount_deviation_ratio": "2.4691", "geo_ip_mismatch": 0.0, "high_risk_rail": 0.0 }
+    },
+    {
+      "name": "half_up_rounding_and_future_event_excluded",
+      "merchantId": "MERCHANT_PARITY_05",
+      "rail": "TCH_RTP",
+      "amount": "0.00025",
+      "eventTsMs": 1767226800000,
+      "metadata": { "geoIpMismatch": "false", "merchantBaselineAmount": "5" },
+      "priorEventTsMs": [1767226801000],
+      "expected": { "velocity_5m": 1, "amount_deviation_ratio": "0.0001", "geo_ip_mismatch": 0.0, "high_risk_rail": 0.0 }
+    }
+  ]
+}

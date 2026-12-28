@@ -3,6 +3,7 @@ package com.capitalone.payrecon.fraud.engine;
 import com.capitalone.payrecon.domain.event.PaymentIngestedEvent;
 import com.capitalone.payrecon.domain.model.PaymentRail;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
@@ -12,16 +13,20 @@ import java.util.Map;
 
 /**
  * Extracts real-time 4-dimensional numerical feature vectors for ONNX XGBoost inference:
- * [0] velocity_5m             - Rolling 5-minute merchant transaction count in Redis
- * [1] amount_deviation_ratio  - Ratio of transaction amount vs. merchant baseline
- * [2] geo_ip_mismatch         - 1.0 if geo/IP mismatch metadata flag is present, else 0.0
- * [3] high_risk_rail          - 1.0 for card-not-present PSP rails (Stripe/Adyen), else 0.0
+ * [0] velocity_5m             - Rolling 5-minute event-time merchant count in Redis ZSET (t - 299999ms .. t]
+ * [1] amount_deviation_ratio  - Ratio of transaction amount vs. merchant baseline (4 dp, HALF_UP)
+ * [2] geo_ip_mismatch         - 1.0 if geo/IP mismatch metadata flag is "true" (case-insensitive), else 0.0
+ * [3] high_risk_rail          - 1.0 for card-not-present PSP rails (STRIPE, ADYEN), else 0.0
+ *
+ * Matches databricks/payrecon_features/spark_features.py and databricks/contracts/fraud_feature_parity_cases.json
+ * to prevent training-serving skew between Databricks offline training and online Java scoring.
  */
 @Component
 public class FraudFeatureExtractor {
 
     private final StringRedisTemplate redisTemplate;
-    private static final String VELOCITY_PREFIX = "fraud:velocity:";
+    private static final String VELOCITY_PREFIX = "fraud:velocity:zset:";
+    private static final long VELOCITY_WINDOW_MS = 300_000L;
     private static final BigDecimal DEFAULT_BASELINE_AMOUNT = new BigDecimal("500.00");
 
     public FraudFeatureExtractor(StringRedisTemplate redisTemplate) {
@@ -46,10 +51,15 @@ public class FraudFeatureExtractor {
 
     public FeatureVector extract(PaymentIngestedEvent event) {
         String velocityKey = VELOCITY_PREFIX + event.merchantId();
-        Long count = redisTemplate.opsForValue().increment(velocityKey);
-        if (count != null && count == 1) {
-            redisTemplate.expire(velocityKey, Duration.ofMinutes(5));
-        }
+        long eventTsMs = event.timestamp().toEpochMilli();
+        double windowStartInclusive = (double) (eventTsMs - (VELOCITY_WINDOW_MS - 1));
+
+        ZSetOperations<String, String> zSetOps = redisTemplate.opsForZSet();
+        String member = event.eventId() + ":" + eventTsMs;
+        zSetOps.add(velocityKey, member, (double) eventTsMs);
+        zSetOps.removeRangeByScore(velocityKey, Double.NEGATIVE_INFINITY, (double) (eventTsMs - VELOCITY_WINDOW_MS));
+        Long count = zSetOps.count(velocityKey, windowStartInclusive, (double) eventTsMs);
+        redisTemplate.expire(velocityKey, Duration.ofMinutes(10));
 
         double velocity = count != null ? count.doubleValue() : 1.0;
 

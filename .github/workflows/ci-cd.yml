@@ -23,9 +23,27 @@ jobs:
           distribution: 'temurin'
           cache: 'maven'
 
-      - name: Run Maven Tests (with Testcontainers Kafka, Postgres, Redis)
+      - name: Run Maven Tests (including Java Fraud Feature Parity)
         run: |
-          ./mvnw clean test
+          mvn -B clean test
+
+  # -------------------------------------------------------------
+  # Job 2: Databricks / Python Fraud Feature Parity Contract Gate
+  # -------------------------------------------------------------
+  databricks-feature-parity:
+    name: Databricks Feature Parity Contract Gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Verify Python Reference Features Match Shared Contract
+        run: |
+          python -m unittest discover -s databricks/tests -v
 
   # -------------------------------------------------------------
   # Job 2: React 18 Frontend Lint, Typecheck & Vitest
@@ -55,7 +73,7 @@ jobs:
   # -------------------------------------------------------------
   security-gate:
     name: Container Security & Vulnerability Scan
-    needs: [backend-build-test, frontend-build]
+    needs: [backend-build-test, databricks-feature-parity, frontend-build]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
