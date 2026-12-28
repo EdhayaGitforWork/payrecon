@@ -36,6 +36,7 @@
         <module>payrecon-matching-engine</module>
         <module>payrecon-ledger-service</module>
         <module>payrecon-case-management</module>
+        <module>payrecon-audit-service</module>
     </modules>
 
     <dependencyManagement>

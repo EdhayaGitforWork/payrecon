@@ -11,15 +11,15 @@ jobs:
   # Job 1: Java Microservices Test & Integration with Testcontainers
   # -------------------------------------------------------------
   backend-build-test:
-    name: Java 17 + Testcontainers Suite
+    name: Java 17/25 Mixed-LTS Maven Suite
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 25 (compiles core modules to --release 17 and audit-service to --release 25)
         uses: actions/setup-java@v4
         with:
-          java-version: '17'
+          java-version: '25'
           distribution: 'temurin'
           cache: 'maven'
 
